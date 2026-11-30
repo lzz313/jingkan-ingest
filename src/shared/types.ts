@@ -11,6 +11,10 @@ export const SOURCE_IDS = [
   'simonw',
   'google-ai',
   'producthunt',
+  'cloudflare',
+  'hf-blog',
+  'openai',
+  'anthropic',
 ] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 

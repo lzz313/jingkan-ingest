@@ -156,10 +156,10 @@ function rankedPool(
   const groups = new Map<string, FeedItem[]>();
   for (const item of items) {
     if (item.hotEligible === false) continue;
+    if (LATEST_ONLY_SOURCES.has(item.source)) continue;
     if (view === 'hot') {
       if (item.fetchedAt < now - HOT_FRESH_MS) continue;
       if (item.publishedAt < now - HOT_MAX_AGE_MS) continue;
-      if (LATEST_ONLY_SOURCES.has(item.source)) continue;
       if (item.source === 'hf-papers' && !item.isHot) continue;
       if (!inRange(item, query.from, query.to)) continue;
     } else {

@@ -11,7 +11,9 @@ import { fetchProductHunt } from './adapters/producthunt';
 import { fetchSimonW } from './adapters/simonw';
 import { fetchV2ex } from './adapters/v2ex';
 import { fetchX } from './adapters/x';
-interface Adapter { source: SourceId; run: () => Promise<NormalizedItem[]> }
+import { fetchCloudflare, fetchHuggingFaceBlog, fetchOpenai } from './adapters/blogs';
+import { fetchAnthropic } from './adapters/anthropic';
+interface Adapter { source: SourceId; run: (now: number) => Promise<NormalizedItem[]> }
 const ADAPTERS: Adapter[] = [
   { source: 'x', run: fetchX },
   { source: 'v2ex', run: fetchV2ex },
@@ -24,6 +26,10 @@ const ADAPTERS: Adapter[] = [
   { source: 'simonw', run: fetchSimonW },
   { source: 'google-ai', run: fetchGoogleAi },
   { source: 'producthunt', run: fetchProductHunt },
+  { source: 'cloudflare', run: fetchCloudflare },
+  { source: 'hf-blog', run: fetchHuggingFaceBlog },
+  { source: 'openai', run: fetchOpenai },
+  { source: 'anthropic', run: fetchAnthropic },
 ];
 
 /**
@@ -35,7 +41,7 @@ const RETIRED_SOURCES: Partial<Record<SourceId, string>> = {
 };
 
 export async function fetchSources(now = Date.now()) {
-  const results = await Promise.allSettled(ADAPTERS.map((adapter) => adapter.run()));
+  const results = await Promise.allSettled(ADAPTERS.map((adapter) => adapter.run(now)));
   const items: NormalizedItem[] = [];
   const sourceStatus: Partial<Record<SourceId, IngestStatus>> = {};
   for (const [source, error] of Object.entries(RETIRED_SOURCES)) {

@@ -75,6 +75,16 @@ function query(overrides: Partial<FeedQuery> = {}): FeedQuery {
 }
 
 describe('snapshot feed builder', () => {
+  it('keeps official blogs in latest source pages and out of precomputed rankings', () => {
+    const blogs = (['cloudflare', 'hf-blog', 'openai', 'anthropic'] as const)
+      .map((source) => item(`${source}:post`, source, NOW, { hotScore: 100, isHot: true }));
+    for (const source of ['cloudflare', 'hf-blog', 'openai', 'anthropic'] as const) {
+      expect(buildFeedResponse(blogs, query({ source }), meta, NOW).items.map((entry) => entry.source)).toEqual([source]);
+    }
+    expect(buildFeedResponse(blogs, query({ view: 'hot' }), meta, NOW).items).toEqual([]);
+    expect(buildFeedResponse(blogs, query({ view: 'rising' }), meta, NOW).items).toEqual([]);
+  });
+
   it('matches latest, balanced hot and rising semantics', () => {
     const latest = buildFeedResponse(items, query(), meta, NOW);
     expect(latest.items.map((entry) => entry.id)).toEqual([

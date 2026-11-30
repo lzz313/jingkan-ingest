@@ -112,6 +112,38 @@ export const SOURCES: Record<SourceId, SourceMeta> = {
     color: '#da552f',
     description: '精选 Product Hunt 每日上线科技新品，保留产品原名与官网链接，并附中文简介快速了解用途。',
   },
+  'cloudflare': {
+    id: 'cloudflare',
+    name: 'Cloudflare Blog',
+    shortName: 'Cloudflare',
+    home: 'https://blog.cloudflare.com/',
+    color: '#f48120',
+    description: '同步 Cloudflare 官方博客的网络、安全、基础设施与 AI 工程文章，提供中文标题、摘要与原文直达。',
+  },
+  'hf-blog': {
+    id: 'hf-blog',
+    name: 'Hugging Face Blog',
+    shortName: 'HF Blog',
+    home: 'https://huggingface.co/blog',
+    color: '#ffd21e',
+    description: '同步 Hugging Face 官方编辑博客的开源模型、工具与工程实践，提供中文标题、摘要与原文直达，不收录用户及组织社区博客。',
+  },
+  'openai': {
+    id: 'openai',
+    name: 'OpenAI News',
+    shortName: 'OpenAI',
+    home: 'https://openai.com/news/',
+    color: '#111111',
+    description: '同步 OpenAI 官方模型、产品、研究与工程动态，提供中文标题、摘要与官方原文直达。',
+  },
+  'anthropic': {
+    id: 'anthropic',
+    name: 'Anthropic',
+    shortName: 'Anthropic',
+    home: 'https://www.anthropic.com/news',
+    color: '#b66b4b',
+    description: '同步 Anthropic News 与 Engineering 的官方发布及工程实践，提供中文标题、摘要与原文直达。',
+  },
 };
 
 export const SOURCE_ORDER: SourceId[] = [...SOURCE_IDS];
@@ -128,6 +160,10 @@ export const TITLE_TRANSLATION_SOURCES: ReadonlySet<SourceId> = new Set([
   'hf-papers',
   'simonw',
   'google-ai',
+  'cloudflare',
+  'hf-blog',
+  'openai',
+  'anthropic',
 ]);
 
 /** Sources with a translated short summary stored in `brief_zh`. */
@@ -136,6 +172,10 @@ export const BRIEF_TRANSLATION_SOURCES: ReadonlySet<SourceId> = new Set([
   'hf-papers',
   'simonw',
   'google-ai',
+  'cloudflare',
+  'hf-blog',
+  'openai',
+  'anthropic',
   'producthunt',
 ]);
 
@@ -144,6 +184,10 @@ export const CHINESE_SUMMARY_SOURCES: ReadonlySet<SourceId> = new Set([
   'hf-papers',
   'simonw',
   'google-ai',
+  'cloudflare',
+  'hf-blog',
+  'openai',
+  'anthropic',
   'producthunt',
 ]);
 
@@ -151,6 +195,10 @@ export const CHINESE_SUMMARY_SOURCES: ReadonlySet<SourceId> = new Set([
 export const LATEST_ONLY_SOURCES: ReadonlySet<SourceId> = new Set([
   'simonw',
   'google-ai',
+  'cloudflare',
+  'hf-blog',
+  'openai',
+  'anthropic',
   'producthunt',
 ]);
 

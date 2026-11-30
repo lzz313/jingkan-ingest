@@ -10,6 +10,8 @@ export interface RssItem {
   pubDate: string;
   guid: string;
   categories: string[];
+  content?: string;
+  image?: string;
 }
 
 const parser = new XMLParser({
@@ -96,6 +98,10 @@ export function parseRss(xml: string): RssItem[] {
       pubDate: textOf(item.pubDate ?? item.published ?? item.updated),
       guid: textOf(guidRecord?.['#text'] ?? item.guid ?? item.id),
       categories: asArray(item.category).map(textOf).filter(Boolean),
+      ...(item.encoded ? { content: textOf(item.encoded) } : {}),
+      ...(item.enclosure && typeof item.enclosure === 'object' && !Array.isArray(item.enclosure) &&
+          String((item.enclosure as Record<string, XmlValue>)['@_type'] ?? '').startsWith('image/')
+        ? { image: hrefOf(item.enclosure as Record<string, XmlValue>) } : {}),
     };
   });
 }

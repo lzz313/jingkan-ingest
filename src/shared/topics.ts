@@ -30,10 +30,10 @@ export const TOPICS: Record<TopicId, TopicMeta> = {
     shortName: 'AI 大模型',
     headline: 'AI 与大模型最新动态、论文与 Agent 工程实践',
     description:
-      '跨源聚合 X、Hacker News、GitHub Trending、Hugging Face Daily Papers、Google AI 与 Simon Willison 的 AI 模型、智能体与论文动态，提供中文摘要与原文直达。',
+      '跨源聚合 X、Hacker News、GitHub Trending、Hugging Face Daily Papers、Google AI、OpenAI、Anthropic、Hugging Face Blog 与 Simon Willison 的 AI 模型、智能体与论文动态，提供中文摘要与原文直达。',
     keywords: 'AI 动态,大模型,LLM,AI Agent,Hugging Face 论文,Google AI,OpenAI,Claude,Gemini,DeepSeek,静show,jing.show',
     color: '#2563eb',
-    primarySources: ['hf-papers', 'google-ai', 'simonw'],
+    primarySources: ['hf-papers', 'google-ai', 'simonw', 'hf-blog', 'openai', 'anthropic'],
     pattern:
       /\b(ai|agi|llm|llms|gpt-?\d*|chatgpt|claude|gemini|deepseek|qwen|openai|anthropic|mistral|llama|agent|agents|agentic|mcp|rag|vllm|ollama|cursor|codex|copilot|diffusion|transformer|huggingface|hugging face|midjourney|sora|neural|embedding|embeddings|inference|fine-?tun\w*|benchmark|multimodal|reasoning model)\b|大模型|人工智能|智能体|多模态|推理模型|提示词|微调|向量库|算力|生图|生视频|神经网络|机器学习|深度学习|论文/i,
   },
@@ -72,7 +72,7 @@ export const TOPICS: Record<TopicId, TopicMeta> = {
       '追踪 NodeSeek、V2EX、Hacker News 等社区关于云服务器、Cloudflare、Docker、Kubernetes、Linux、自建服务与网络安全的实用讨论。',
     keywords: '云服务器,VPS,Cloudflare,Linux,Docker,Kubernetes,网络安全,运维,自建服务,NodeSeek,静show,jing.show',
     color: '#0369a1',
-    primarySources: ['nodeseek'],
+    primarySources: ['nodeseek', 'cloudflare'],
     pattern:
       /\b(cloudflare|aws|gcp|azure|vps|linux|ubuntu|debian|nixos|arch linux|docker|kubernetes|k8s|nginx|caddy|dns|bgp|cdn|ssl|tls|ssh|vpn|wireguard|tailscale|ipv6|cve-\d+|zero-?day|homelab|nas|r2|s3|terraform|prometheus|grafana|firewall|proxy|reverse proxy)\b|服务器|云计算|云原生|运维|建站|自建|网络安全|防火墙|漏洞|加密|代理|内网穿透|容器|集群|存储|带宽|线路|机房/i,
   },
@@ -122,9 +122,9 @@ export function matchesTopic(item: TopicMatchableItem, topic: TopicId): boolean 
   const meta = TOPICS[topic];
   // Strict primary-source affinity only for sources dedicated to that topic.
   if (
-    (topic === 'ai' && (item.source === 'hf-papers' || item.source === 'google-ai' || item.source === 'simonw')) ||
+    (topic === 'ai' && (item.source === 'hf-papers' || item.source === 'google-ai' || item.source === 'simonw' || item.source === 'hf-blog' || item.source === 'openai' || item.source === 'anthropic')) ||
     (topic === 'open-source' && item.source === 'github') ||
-    (topic === 'infra' && item.source === 'nodeseek') ||
+    (topic === 'infra' && (item.source === 'nodeseek' || item.source === 'cloudflare')) ||
     (topic === 'products' && item.source === 'producthunt')
   ) {
     return true;
@@ -137,9 +137,9 @@ export function itemTopics(item: TopicMatchableItem): TopicId[] {
   const matched: TopicId[] = [];
   for (const id of TOPIC_IDS) {
     if (
-      (id === 'ai' && (item.source === 'hf-papers' || item.source === 'google-ai' || item.source === 'simonw')) ||
+      (id === 'ai' && (item.source === 'hf-papers' || item.source === 'google-ai' || item.source === 'simonw' || item.source === 'hf-blog' || item.source === 'openai' || item.source === 'anthropic')) ||
       (id === 'open-source' && item.source === 'github') ||
-      (id === 'infra' && item.source === 'nodeseek') ||
+      (id === 'infra' && (item.source === 'nodeseek' || item.source === 'cloudflare')) ||
       (id === 'products' && item.source === 'producthunt') ||
       TOPICS[id].pattern.test(text)
     ) {
