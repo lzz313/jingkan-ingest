@@ -12,6 +12,14 @@ import { applyEvent, bootstrapRecords, enrichmentRecords, isSourceWindow, mergeI
 import { runNodeSeekDedupe } from './dedupe';
 import { runCrossSourceClusters } from './cluster';
 
+const MODERATION_BUDGET_MS = 240_000;
+const MODERATION_REQUEST_MS = 90_000;
+const MODERATION_BATCH_SIZE = 10;
+const TRANSLATION_BUDGET_MS = 120_000;
+const TRANSLATION_REQUEST_MS = 45_000;
+// The Worker translates up to three items at a time.
+const TRANSLATION_BATCH_SIZE = 3;
+
 interface LeaseState { lease: { token: string; expiresAt: number }; lastRefreshAt: number }
 export interface PublishOptions { repackOnly?: boolean; forceFetch?: boolean; translationLimit?: number }
 async function pendingEvents(config: IngestConfig): Promise<Array<{ key: string; event: InputEvent }>> {
@@ -52,10 +60,13 @@ export function selectBacklog(items: FeedItem[], limit: number): FeedItem[] {
  * un-moderatable item, so split it in half and retry down to one item instead
  * of abandoning every later batch in the run.
  */
-async function moderateBatch(config: IngestConfig, state: GeneratorState, items: FeedItem[]): Promise<number> {
-  if (!items.length) return 0;
+async function moderateBatch(config: IngestConfig, state: GeneratorState, items: FeedItem[], deadline: number): Promise<number> {
+  const timeout = Math.min(MODERATION_REQUEST_MS, deadline - Date.now());
+  if (timeout <= 0) return 0;
   try {
-    const result = await post<{ moderation: Array<{ id: string; contentHash: string | null; hide: boolean; reason: string | null }> }>(config, '/api/admin/enrich', { kind: 'moderate', items });
+    const result = await post<{ moderation: Array<{ id: string; contentHash: string | null; hide: boolean; reason: string | null }> }>(
+      config, '/api/admin/enrich', { kind: 'moderate', items }, timeout, 0,
+    );
     let applied = 0;
     for (const decision of result.moderation ?? []) {
       const record = state.records.get(decision.id);
@@ -66,21 +77,26 @@ async function moderateBatch(config: IngestConfig, state: GeneratorState, items:
     console.log(`[publish] moderated ${result.moderation?.length ?? 0} candidates`);
     return applied;
   } catch (error) {
-    if (items.length === 1) {
-      console.warn(`[publish] moderation skipped ${items[0]!.id}:`, String(error));
+    if (items.length === 1 || (error instanceof Error && error.name === 'TimeoutError')) {
+      console.warn(`[publish] moderation deferred for ${items.length} candidates:`, String(error));
       return 0;
     }
     const middle = Math.ceil(items.length / 2);
-    return await moderateBatch(config, state, items.slice(0, middle)) +
-      await moderateBatch(config, state, items.slice(middle));
+    return await moderateBatch(config, state, items.slice(0, middle), deadline) +
+      await moderateBatch(config, state, items.slice(middle), deadline);
   }
 }
 async function enrich(config: IngestConfig, state: GeneratorState, translationLimit = 60): Promise<number> {
   let applied = 0;
   const records = enrichmentRecords(state).sort((a, b) => b.item.publishedAt - a.item.publishedAt);
   const pending = selectBacklog(records.filter((record) => record.moderation === 'pending').map((r) => r.item), 60);
-  for (let offset = 0; offset < pending.length; offset += 20) {
-    applied += await moderateBatch(config, state, pending.slice(offset, offset + 20));
+  const moderationDeadline = Date.now() + MODERATION_BUDGET_MS;
+  for (let offset = 0; offset < pending.length; offset += MODERATION_BATCH_SIZE) {
+    if (Date.now() >= moderationDeadline) {
+      console.warn('[publish] moderation time budget reached; remaining candidates stay pending');
+      break;
+    }
+    applied += await moderateBatch(config, state, pending.slice(offset, offset + MODERATION_BATCH_SIZE), moderationDeadline);
   }
   if (!config.prewarmTranslations) return applied;
   // Merged copies are not shown; skip their translation budget until they
@@ -88,20 +104,30 @@ async function enrich(config: IngestConfig, state: GeneratorState, translationLi
   const visible = records
     .filter((record) => record.moderation === 'keep' && !record.clusterOf)
     .map((r) => r.item);
-  const tasks: Array<{ field: TranslateField; items: FeedItem[] }> = [
+  const tasks = ([
     { field: 'title', items: selectBacklog(visible.filter((item) => itemNeedsTranslation(item, 'title')), translationLimit) },
     { field: 'brief', items: selectBacklog(visible.filter((item) => itemNeedsTranslation(item, 'brief')), 30) },
     { field: 'body', items: selectBacklog(visible.filter((item) => itemNeedsTranslation(item, 'body')), 20) },
-  ];
-  for (const task of tasks) {
-    for (let offset = 0; offset < task.items.length; offset += 10) {
-      try {
-        const result = await post<{ entries: EnrichmentEntry[] }>(config, '/api/admin/enrich', { kind: 'translate', field: task.field, items: task.items.slice(offset, offset + 10) });
-        applyEvent(state, { kind: 'enrichment', entries: result.entries, createdAt: Date.now() });
-        applied += result.entries.length;
-        console.log(`[publish] ${task.field}: ${result.entries.length} translations`);
-        if (!result.entries.length) break;
-      } catch (error) { console.warn(`[publish] ${task.field} pending:`, String(error)); break; }
+  ] satisfies Array<{ field: TranslateField; items: FeedItem[] }>).filter((task) => task.items.length);
+  const translationDeadline = Date.now() + TRANSLATION_BUDGET_MS;
+  while (tasks.length) {
+    const timeout = Math.min(TRANSLATION_REQUEST_MS, translationDeadline - Date.now());
+    if (timeout <= 0) {
+      console.warn('[publish] translation time budget reached; remaining translations stay pending');
+      break;
+    }
+    const task = tasks.shift()!;
+    const items = task.items.splice(0, TRANSLATION_BATCH_SIZE);
+    try {
+      const result = await post<{ entries: EnrichmentEntry[] }>(
+        config, '/api/admin/enrich', { kind: 'translate', field: task.field, items }, timeout, 0,
+      );
+      applyEvent(state, { kind: 'enrichment', entries: result.entries, createdAt: Date.now() });
+      applied += result.entries.length;
+      console.log(`[publish] ${task.field}: ${result.entries.length} translations`);
+      if (result.entries.length && task.items.length) tasks.push(task);
+    } catch (error) {
+      console.warn(`[publish] ${task.field} pending:`, String(error));
     }
   }
   return applied;

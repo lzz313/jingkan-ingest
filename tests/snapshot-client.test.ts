@@ -3,7 +3,7 @@ import { buildSnapshot, type SnapshotManifest } from '../src/ingest/snapshot';
 import { readBaseItems } from '../src/ingest/snapshot-client';
 import { runPublisher, selectBacklog } from '../src/ingest/publisher';
 import { fetchSources } from '../src/ingest/sources';
-import type { FeedItem } from '../src/shared/types';
+import type { FeedItem, NormalizedItem, TranslateField } from '../src/shared/types';
 import { CLUSTER_DEFAULTS, DEDUPE_DEFAULTS } from '../src/ingest/env';
 vi.mock('../src/ingest/sources', () => ({ fetchSources: vi.fn(async () => ({ items: [], sourceStatus: {} })) }));
 const config = { baseUrl: 'https://jing.show', ingestToken: 'test', prewarmTranslations: false, dedupe: DEDUPE_DEFAULTS, cluster: CLUSTER_DEFAULTS };
@@ -14,9 +14,10 @@ const post = (id: string): FeedItem => ({
   metrics: {}, hotScore: 1, isHot: false, images: [], extra: {}, hidden: false, contentHash: id,
 });
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 beforeEach(() => { vi.mocked(fetchSources).mockReset().mockResolvedValue({ items: [], sourceStatus: {} }); });
-function mockServer(options: { uploadFails?: boolean; conflict?: boolean; renewFails?: boolean; events?: boolean; corrupt?: boolean; imageVariants?: boolean; moderate?: boolean; dedupeState?: boolean; noop?: boolean; dailyFails?: boolean } = {}) {
+type EnrichRequest = { kind: string; items: FeedItem[]; field?: TranslateField };
+function mockServer(options: { uploadFails?: boolean; conflict?: boolean; renewFails?: boolean; events?: boolean; corrupt?: boolean; imageVariants?: boolean; moderate?: boolean; dedupeState?: boolean; noop?: boolean; dailyFails?: boolean; enrich?: (body: EnrichRequest) => Response } = {}) {
   const meta = { dataVersion: 1, lastUpdated: 100, lastRefreshAt: 0, sources: {} };
   const baseItem = post('hn:1');
   const originalImage = 'https://cdn3.ldstatic.com/original/4X/e/5/0/e501efabb23b73adbfd8e2eca3ff2f4532c1ac82.jpeg';
@@ -54,6 +55,7 @@ function mockServer(options: { uploadFails?: boolean; conflict?: boolean; renewF
     if (url.pathname.endsWith('/cleanup')) return json({ cursor: null });
     if (url.pathname.endsWith('/ack')) return json({ ok: true });
     if (url.pathname === '/api/admin/daily') return options.dailyFails ? json({ error: 'down' }, 503) : json({ hashes: {} });
+    if (url.pathname === '/api/admin/weekly') return json({ meta: {} });
     if (method === 'PUT') {
       if (url.pathname.endsWith('/manifest')) uploads.push(body);
       if (url.pathname.endsWith('/artifact')) uploadedParts.set(Number(url.searchParams.get('part')), Buffer.from(init!.body as Uint8Array));
@@ -69,6 +71,7 @@ function mockServer(options: { uploadFails?: boolean; conflict?: boolean; renewF
       return json({ model: 'test-embed', dimensions: 8, embeddings: texts.map(() => [1, 0, 0, 0, 0, 0, 0, 0]) });
     }
     if (url.pathname.endsWith('/enrich')) {
+      if (options.enrich) return options.enrich(body);
       if (options.moderate && body.kind === 'moderate') {
         return json({ moderation: (body.items as FeedItem[]).map((item) => ({ id: item.id, contentHash: item.contentHash, hide: false, reason: null })) });
       }
@@ -138,6 +141,55 @@ describe('single fenced R2 publisher', () => {
     vi.mocked(fetchSources).mockResolvedValue({ items: [{ source: 'v2ex', externalId: 'new', title: 'A useful question', url: 'https://v2ex.com/t/1', publishedAt: Date.now() }], sourceStatus: { v2ex: { ok: true, count: 1 } } });
     await runPublisher(config, { forceFetch: true });
     expect(uploads[0]).toMatchObject({ generatorStateParts: expect.any(Array), removed: {} });
+  });
+  it('publishes partial enrichment when the staged AI time budgets run out', async () => {
+    vi.useFakeTimers();
+    const now = Date.UTC(2026, 11, 2, 11);
+    vi.setSystemTime(now);
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const requests: Array<[string, number]> = [];
+    const { paths, uploads, uploadedParts } = mockServer({ events: true, enrich: ({ kind, items, field }) => {
+      const timeoutMs = timeout.mock.lastCall![0];
+      const task = field ?? kind;
+      const first = !requests.some(([previous]) => previous === task);
+      requests.push([task, timeoutMs]);
+      if (kind === 'digest-overview') return json({ error: 'AI unavailable' }, 503);
+      if (kind === 'moderate' && first) {
+        vi.setSystemTime(Date.now() + 70_000);
+        return json({ moderation: items.map(({ id, contentHash }) => ({ id, contentHash, hide: false, reason: null })) });
+      }
+      if (field === 'title' && first) {
+        vi.setSystemTime(Date.now() + 15_000);
+        return json({ entries: items.map(({ id, contentHash }) => ({ id, contentHash, field: 'titleZh', text: '中文标题' })) });
+      }
+      vi.setSystemTime(Date.now() + timeoutMs);
+      throw new DOMException('slow AI', 'TimeoutError');
+    } });
+    const fetched = (source: NormalizedItem['source'], count: number): NormalizedItem[] => Array.from({ length: count }, (_, i) => ({
+      source, externalId: String(i + 10), title: `Software release notes ${i}`, body: 'Learn about these latest changes.',
+      url: `https://example.com/${source}/${i}`, publishedAt: now - i * 1000,
+    }));
+    vi.mocked(fetchSources).mockResolvedValue({
+      items: [...fetched('v2ex', 40), ...fetched('hn', 8), ...fetched('cloudflare', 2)], sourceStatus: {},
+    });
+
+    await runPublisher({ ...config, prewarmTranslations: true }, { forceFetch: true });
+
+    expect(requests).toEqual([
+      ['moderate', 90_000], ['moderate', 90_000], ['moderate', 80_000],
+      ['title', 45_000], ['brief', 45_000], ['body', 45_000], ['title', 15_000],
+      ['digest-overview', 30_000], ['digest-overview', 30_000],
+    ]);
+    const manifest = uploads[0] as SnapshotManifest;
+    const read = <T>(ranges: SnapshotManifest['canonicalParts']): T[] => ranges.flatMap(({ key, offset, length }) => {
+      const part = manifest.artifacts.findIndex((artifact) => artifact.key === key);
+      return JSON.parse(uploadedParts.get(part)!.subarray(offset, offset + length).toString()) as T[];
+    });
+    expect(read<FeedItem>(manifest.canonicalParts).filter((item) => item.source === 'v2ex')).toHaveLength(10);
+    expect(read<FeedItem>(manifest.canonicalParts).filter((item) => item.titleZh === '中文标题')).toHaveLength(3);
+    expect(read<{ moderation: string }>(manifest.generatorStateParts!).filter((record) => record.moderation === 'pending')).toHaveLength(30);
+    expect(paths).toContain('POST /api/admin/events/ack');
+    expect(paths.some((path) => path.startsWith('PUT /api/admin/daily/'))).toBe(true);
   });
   it('hides a fetched NodeSeek duplicate from the public snapshot and records it in removed', async () => {
     const { uploads, uploadedParts } = mockServer({ moderate: true });

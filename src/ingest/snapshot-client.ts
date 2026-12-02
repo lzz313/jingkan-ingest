@@ -47,8 +47,8 @@ export async function call(config: IngestConfig, path: string, init: RequestInit
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
-export async function post<T>(config: IngestConfig, path: string, body: unknown, timeoutMs = 120_000): Promise<T> {
-  return await (await call(config, path, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }, timeoutMs)).json() as T;
+export async function post<T>(config: IngestConfig, path: string, body: unknown, timeoutMs = 120_000, retries = CALL_RETRIES): Promise<T> {
+  return await (await call(config, path, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }, timeoutMs, retries)).json() as T;
 }
 export async function readBase(config: IngestConfig): Promise<BaseManifest> {
   return await (await call(config, '/api/admin/snapshot/base')).json() as BaseManifest;

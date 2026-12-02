@@ -23,6 +23,8 @@ const DAILY_LIMIT = 12;
 const PER_SOURCE_LIMIT = 2;
 const DAILY_OVERVIEW_REFRESH_MS = 2 * 60 * 60_000;
 const WEEKLY_OVERVIEW_REFRESH_MS = 6 * 60 * 60_000;
+const OVERVIEW_BUDGET_MS = 90_000;
+const OVERVIEW_REQUEST_MS = 30_000;
 
 /**
  * Editorial prior on top of engagement. Curated sources (a personal blog,
@@ -295,8 +297,10 @@ async function requestDigestOverview(
   scope: 'daily' | 'weekly',
   label: string,
   entries: ReadonlyArray<Pick<DailyEntry, 'source' | 'title' | 'summary'>>,
+  deadline: number,
 ): Promise<string | null> {
-  if (!entries.length) return null;
+  const timeout = Math.min(OVERVIEW_REQUEST_MS, deadline - Date.now());
+  if (!entries.length || timeout <= 0) return null;
   try {
     const result = await post<{ overview?: string }>(config, '/api/admin/enrich', {
       kind: 'digest-overview',
@@ -307,7 +311,7 @@ async function requestDigestOverview(
         title: entry.title,
         summary: entry.summary,
       })),
-    });
+    }, timeout, 0);
     const text = result.overview?.trim();
     return text && text.length <= 600 ? text : null;
   } catch (error) {
@@ -354,6 +358,7 @@ async function publishWeeklyOverviews(
   token: string,
   snapshotId: string,
   now: number,
+  overviewDeadline: number,
 ): Promise<number> {
   const touchedWeeks = [...new Set(updatedDays.map((day) => isoWeekOfDay(day)))];
   if (!touchedWeeks.length) return 0;
@@ -381,7 +386,7 @@ async function publishWeeklyOverviews(
     if (week === currentWeek && existing?.uploaded && now - existing.uploaded < WEEKLY_OVERVIEW_REFRESH_MS) {
       continue;
     }
-    const overview = await requestDigestOverview(config, 'weekly', formatIsoWeekLabel(week), selected);
+    const overview = await requestDigestOverview(config, 'weekly', formatIsoWeekLabel(week), selected, overviewDeadline);
     if (!overview) continue;
     const payload: WeeklyOverview = {
       version: 1,
@@ -429,6 +434,7 @@ export async function publishDailyDigests(config: IngestConfig, items: FeedItem[
   const updatedTopics = new Set<TopicId>();
   const today = beijingDate(now);
   const yesterday = beijingDate(now - 86400000);
+  const overviewDeadline = Date.now() + OVERVIEW_BUDGET_MS;
   for (const digest of digests) {
     const day = digest.day;
     if (!isDailyDigest(digest)) {
@@ -450,7 +456,7 @@ export async function publishDailyDigests(config: IngestConfig, items: FeedItem[
         if (preserved) digest.overview = preserved;
       }
       if (!digest.overview) {
-        const generated = await requestDigestOverview(config, 'daily', day, digest.entries);
+        const generated = await requestDigestOverview(config, 'daily', day, digest.entries, overviewDeadline);
         if (generated) digest.overview = generated;
       }
     }
@@ -470,7 +476,7 @@ export async function publishDailyDigests(config: IngestConfig, items: FeedItem[
   }
   if (updatedDays.length > 0) {
     if (config.prewarmTranslations) {
-      await publishWeeklyOverviews(config, digests, updatedDays, token, snapshotId, now);
+      await publishWeeklyOverviews(config, digests, updatedDays, token, snapshotId, now, overviewDeadline);
     }
     const updatedDaySet = new Set(updatedDays);
     for (const item of items) {
